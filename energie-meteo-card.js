@@ -1,5 +1,5 @@
 /*
- * ENERGY & WEATHER CARD for Home Assistant  (custom:energie-meteo-card)  v1.4.0
+ * ENERGY & WEATHER CARD for Home Assistant  (custom:energie-meteo-card)  v1.5.0
  * ============================================================================
  *
  * One dashboard card that shows your electricity consumption next to the weather.
@@ -15,7 +15,9 @@
  *  - The outdoor temperature, as values above the bars or as a line with its own scale.
  *  - Sunny hours highlighted with a light yellow background (Day view).
  *  - A summary row: grid energy and average power, solar energy, hours of sunshine,
- *    min / max temperature.
+ *    min / max temperature, and wind: mean speed / strongest gust of the period, with
+ *    the hour (Day view), the day (Week and Month views) or the month (Year view) of
+ *    that gust.
  *  - A tooltip on each bar with all the details (energy per meter, average kW, sunshine %,
  *    temperature, rain, wind direction and gusts).
  *  - Its own period selector: "Today" button, Day / Week / Month / Year, arrows, and a
@@ -64,7 +66,7 @@
  *   rain: sensor.rain_total                     # cumulative rain in mm
  *   wind_speed: sensor.wind_speed               # km/h
  *   wind_direction: sensor.wind_direction       # degrees, direction the wind comes from
- *   wind_gust: sensor.wind_gust                 # km/h, shown in the tooltip
+ *   wind_gust: sensor.wind_gust                 # km/h, strongest gust in the summary
  *   default_period: day
  *   temperature_style: labels
  *
@@ -88,7 +90,8 @@
  *  - rain               Cumulative rain gauge (mm).
  *  - wind_speed         Mean wind speed (km/h).
  *  - wind_direction     Wind direction in degrees (0 = from the north, 90 = from the east).
- *  - wind_gust          Wind gusts (km/h), shown in the tooltip only.
+ *  - wind_gust          Wind gusts (km/h): strongest gust in the summary row, and in the
+ *                       tooltip.
  *  Every sensor except "grid" is optional: leave one out and its part of the card disappears.
  *
  *  Display
@@ -135,7 +138,7 @@
  *
  * Free to use, modify and share.
  */
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.5.0";
 const DAY = 86400000;
 const HOUR = 3600000;
 const DIRS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
@@ -779,6 +782,17 @@ class EnergieMeteoCard extends HTMLElement {
       const parts = rows.filter((r) => r.sunH != null);
       if (parts.length) sunTot = { h: parts.reduce((a, r) => a + r.sunH, 0), est: parts.some((r) => r.sunEst) };
     }
+    // Vent : moyenne pondérée par la durée de chaque colonne, plus forte rafale et son moment.
+    let wSum = 0;
+    let wDur = 0;
+    let gust = null;
+    for (const r of rows) {
+      if (r.ws != null) {
+        wSum += r.ws * (r.end - r.start);
+        wDur += r.end - r.start;
+      }
+      if (r.gust != null && (!gust || r.gust > gust.v)) gust = { v: r.gust, at: r.start };
+    }
     const gridTot = sum((r) => r.grid.reduce((a, v) => a + (v || 0), 0));
     const solarTot = sum((r) => r.solar);
     return {
@@ -792,6 +806,8 @@ class EnergieMeteoCard extends HTMLElement {
         tmin: tmins.length ? Math.min(...tmins) : null,
         tmax: tmaxs.length ? Math.max(...tmaxs) : null,
         rain: rows.some((r) => r.rain != null) ? sum((r) => r.rain) : null,
+        wind: wDur ? wSum / wDur : null,
+        gust,
       },
     };
   }
@@ -863,6 +879,22 @@ class EnergieMeteoCard extends HTMLElement {
       chips.push(
         chip("mdi:thermometer", t.tmin != null ? `${fmt(t.tmin, 0)}° / ${fmt(t.tmax, 0)}°` : "—", "Min / max")
       );
+    if (c.wind_speed || c.wind_gust) {
+      const ws = t.wind != null ? fmt(t.wind, 0) : "—";
+      const g = t.gust;
+      const val = c.wind_gust ? `${ws} / ${g ? fmt(g.v, 0) : "—"} km/h` : `${ws} km/h`;
+      let when = "";
+      if (g && d) {
+        const at = new Date(g.at);
+        when =
+          d.period === "hour"
+            ? ` · ${at.getHours()} h`
+            : d.period === "day"
+              ? ` · ${this._mode === "week" ? at.toLocaleDateString("fr-FR", { weekday: "short" }) : `le ${at.getDate()}`}`
+              : ` · ${at.toLocaleDateString("fr-FR", { month: "short" })}`;
+      }
+      chips.push(chip("mdi:weather-windy", val, c.wind_gust ? `Vent moy. / rafale${when}` : "Vent moyen"));
+    }
     root.querySelector(".chips").innerHTML = chips.join("");
 
     const leg = c.grid.map((g) => [g.color, g.name || g.entity]);

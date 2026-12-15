@@ -1,5 +1,5 @@
 /*
- * ENERGY & WEATHER CARD for Home Assistant  (custom:energie-meteo-card)  v1.5.0
+ * ENERGY & WEATHER CARD for Home Assistant  (custom:energie-meteo-card)  v1.5.1
  * ============================================================================
  *
  * One dashboard card that shows your electricity consumption next to the weather.
@@ -138,7 +138,7 @@
  *
  * Free to use, modify and share.
  */
-const CARD_VERSION = "1.5.0";
+const CARD_VERSION = "1.5.1";
 const DAY = 86400000;
 const HOUR = 3600000;
 const DIRS = ["N", "NE", "E", "SE", "S", "SO", "O", "NO"];
@@ -669,7 +669,8 @@ class EnergieMeteoCard extends HTMLElement {
     try {
       const [main, dur, sunHourly] = await Promise.all([
         q(ids, period, ["change", "mean", "min", "max"]),
-        c.sunshine_duration ? q([c.sunshine_duration], "day", ["max"]) : {},
+        // Par heure et non par jour : voir durByDay dans _compute (remise à zéro tardive à minuit).
+        c.sunshine_duration ? q([c.sunshine_duration], "hour", ["max"]) : {},
         (c.sunshine || c.illuminance) && period !== "hour"
           ? q([c.sunshine, c.illuminance].filter(Boolean), "hour", ["mean"])
           : {},
@@ -706,10 +707,16 @@ class EnergieMeteoCard extends HTMLElement {
       const el = sunElevation(new Date(t + HOUR / 2), lat, lon);
       return el < 5 ? 0 : Math.min(150, (100 * lr.mean) / clearSkyLux(el));
     };
-    // Heures de soleil par jour : capteur history_stats (max du jour) sinon estimation par heures « ensoleillées ».
+    // Heures de soleil par jour : capteur history_stats (max horaire du jour) sinon estimation par heures « ensoleillées ».
+    // Le capteur se remet à zéro quelques dizaines de secondes après minuit : l'heure 00:00-01:00 garde
+    // encore la valeur de la veille dans son max. On l'ignore (il n'y a jamais de soleil à cette heure-là).
     const durByDay = new Map();
-    for (const r of (dur && dur[c.sunshine_duration]) || [])
-      if (r.max != null) durByDay.set(startOfDay(toMs(r.start)).getTime(), r.max);
+    for (const r of (dur && dur[c.sunshine_duration]) || []) {
+      const t = toMs(r.start);
+      if (r.max == null || new Date(t).getHours() === 0) continue;
+      const k = startOfDay(t).getTime();
+      durByDay.set(k, Math.max(durByDay.get(k) || 0, r.max));
+    }
     const estByDay = new Map();
     const hours = new Set();
     for (const id of [c.sunshine, c.illuminance]) if (id && idxH[id]) for (const t of idxH[id].keys()) hours.add(t);
